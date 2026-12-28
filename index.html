@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Double SO Comparator Pro</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <button id="menuBtn" aria-label="Menu"><i class="fa-solid fa-bars"></i><span class="fallback">☰</span></button>
+  <div><strong>DOUBLE SO COMPARATOR PRO</strong><small>Independent Stock Opname Comparison System</small></div>
+</header>
+<nav id="sidebar">
+  <a href="#secUpload"><i class="fa-solid fa-upload"></i> Upload</a>
+  <a href="#secDash"><i class="fa-solid fa-gauge"></i> Dashboard</a>
+  <a href="#secChart"><i class="fa-solid fa-chart-column"></i> Grafik</a>
+  <a href="#secDetail"><i class="fa-solid fa-table"></i> Detail Perbandingan</a>
+  <a href="#secRecount"><i class="fa-solid fa-rotate"></i> Recount Priority</a>
+  <p><i class="fa-solid fa-lock"></i> File diproses di perangkat ini dan tidak diunggah ke server.</p>
+</nav>
+<div id="shade"></div>
+
+<main>
+<section id="secUpload" class="card">
+  <h2>Upload Hasil SO</h2>
+  <div class="modes">
+    <button class="mode active" data-mode="1"><b>MODE 1 FILE</b><span>Satu Excel berisi Group A dan Group B</span></button>
+    <button class="mode" data-mode="2"><b>MODE 2 FILE</b><span>Dua Excel terpisah untuk Group A dan Group B</span></button>
+  </div>
+  <div id="drops"></div>
+  <div id="manual"></div>
+  <div id="messages"></div>
+  <div id="summary"></div>
+  <div id="decisions"></div>
+  <div class="actions">
+    <button id="analyzeBtn" class="btn primary" hidden><i class="fa-solid fa-magnifying-glass-chart"></i> ANALISA SEKARANG</button>
+    <button id="resetBtn" class="btn"><i class="fa-solid fa-trash"></i> RESET</button>
+  </div>
+</section>
+
+<div id="results" hidden>
+  <section id="secDash">
+    <div class="head"><h2>Dashboard Analisa</h2><button id="exportBtn" class="btn primary"><i class="fa-solid fa-file-excel"></i> EXPORT EXCEL</button></div>
+    <div id="notes"></div>
+    <div id="stats" class="stats"></div>
+  </section>
+  <section id="secChart" class="charts">
+    <div class="card"><h3>Total Quantity</h3><div class="chart"><canvas id="cQty"></canvas></div></div>
+    <div class="card"><h3>SKU Match vs Discrepancy</h3><div class="chart"><canvas id="cMatch"></canvas></div></div>
+    <div class="card"><h3>Prioritas Recount</h3><div class="chart"><canvas id="cPrio"></canvas></div></div>
+  </section>
+  <section id="secDetail" class="card">
+    <h2>Detail Perbandingan</h2>
+    <div id="filters" class="chips"></div>
+    <input id="search" type="search" placeholder="Cari Odoo Code, SAP Code, atau nama produk…">
+    <div class="tablewrap"><table id="detail"></table></div>
+    <div class="pager" id="pager"></div>
+  </section>
+  <section id="secRecount" class="card">
+    <h2>Recount Priority</h2>
+    <p class="hint">Batas atas tiap kategori (absolute variance). Di atas batas HIGH = CRITICAL. SKU yang hanya ada di satu grup ikut masuk, dibandingkan dengan 0.</p>
+    <div class="limits">
+      <label>LOW sampai <input type="number" min="0" id="limLow" value="5"></label>
+      <label>MEDIUM sampai <input type="number" min="0" id="limMed" value="20"></label>
+      <label>HIGH sampai <input type="number" min="0" id="limHigh" value="50"></label>
+    </div>
+    <div id="limErr" class="msg error" hidden></div>
+    <div class="tablewrap"><table id="recount"></table></div>
+    <div class="pager" id="pager2"></div>
+  </section>
+</div>
+</main>
+
+<div id="loading" hidden><div class="spinner"></div><span id="loadingText">Memproses…</span></div>
+
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
