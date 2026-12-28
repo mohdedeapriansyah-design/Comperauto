@@ -28,6 +28,10 @@ Bisa juga klik dua kali `index.html`.
 Halaman GitHub Pages bersifat publik, tetapi file Excel yang dipilih pengguna tidak ikut terunggah.
 Jangan commit file SO asli ke repository.
 
+## Hasil SO
+Bila Qty A = Qty B, Hasil SO terisi otomatis. Bila berbeda, isi angka fisik di sheet **Recount Priority**,
+kolom **Hasil Hitung Ulang**. Kolom Hasil SO di **Semua Perbandingan** dan totalnya ikut terisi.
+
 ## Internet
 SheetJS, Chart.js, Font Awesome, dan font Inter diambil dari CDN, jadi perlu internet saat halaman dibuka.
 Data Excel tetap diproses di perangkat. Untuk pemakaian offline, unduh `xlsx.full.min.js` dan `chart.umd.min.js`,

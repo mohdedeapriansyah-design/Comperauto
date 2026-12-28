@@ -273,6 +273,7 @@ const Report = (() => {
   function sheetXml({ rows, widths }) {
     const body = rows.map((r, i) => `<row r="${i + 1}">${r.map((v, c) => {
       const ref = colName(c) + (i + 1), st = i === 0 ? ' s="1"' : '';
+      if (v && typeof v === 'object') return typeof v.v === 'number' ? `<c r="${ref}"><f>${x(v.f)}</f><v>${v.v}</v></c>` : `<c r="${ref}" t="str"><f>${x(v.f)}</f><v>${x(v.v)}</v></c>`;
       if (typeof v === 'number' && Number.isFinite(v)) return `<c r="${ref}"${st}><v>${v}</v></c>`;
       if (v === null || v === undefined || v === '') return '';
       return `<c r="${ref}"${st} t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
@@ -310,6 +311,12 @@ const Report = (() => {
     const diff = by('DISCREPANCY').sort((a, b) => b.abs - a.abs);
     const sheet = (name, header, widths, rows) => ({ name, widths, rows: [header, ...rows] });
     const rows = info.rows;
+    // Hasil SO: otomatis bila A = B; selain itu diambil dari kolom Hasil Hitung Ulang di sheet Recount Priority.
+    const last = items.length + 1;
+    const find = n => `INDEX('Recount Priority'!$I:$I,MATCH(A${n},'Recount Priority'!$B:$B,0))`;
+    const hasil = (i, n) => i.status === 'MATCH' ? { f: `E${n}`, v: i.qa } : { f: `IF(${find(n)}="","",${find(n)})`, v: '' };
+    const col = `'Semua Perbandingan'!I2:I${last}`;
+    const matched = items.filter(i => i.status === 'MATCH');
     const sheets = [
       sheet('Ringkasan', ['Indikator', 'Group A', 'Group B', 'Selisih B-A'], [59, 12, 12, 13], [
         ['Jumlah baris SO', rows.A, rows.B, rows.B - rows.A],
@@ -321,13 +328,15 @@ const Report = (() => {
         ['Produk dengan Qty berbeda (produk yang ada di kedua grup)', s.disc, s.disc, 0],
         ['SKU Agreement Rate (%)', s.agreement === null ? '' : Math.round(s.agreement * 100) / 100],
         ['Total absolute variance', s.absTotal],
+        ['Total Hasil SO yang sudah final', { f: `SUM(${col})`, v: matched.reduce((t, i) => t + i.qa, 0) }],
+        ['SKU belum final (perlu hitung ulang)', { f: `COUNTBLANK(${col})`, v: items.length - matched.length }],
         ['Sumber Group A', info.sourceA], ['Sumber Group B', info.sourceB],
         ...info.notes
       ]),
       sheet('Qty Berbeda', [...HEAD, 'Qty Group A', 'Qty Group B', 'Selisih B-A', 'Status'], [...W, 13, 13, 13, 22], diff.map(i => [...id(i), i.qa, i.qb, i.diff, trend(i)])),
       sheet('Hanya Group A', [...HEAD, 'Qty Group A'], [...W, 13], by('ONLY GROUP A').map(i => [...id(i), i.qa])),
       sheet('Hanya Group B', [...HEAD, 'Qty Group B'], [...W, 13], by('ONLY GROUP B').map(i => [...id(i), i.qb])),
-      sheet('Semua Perbandingan', [...HEAD, 'Qty Group A', 'Qty Group B', 'Selisih B-A', 'Status'], [...W, 13, 13, 13, 15], items.map(i => [...id(i), i.qa ?? 0, i.qb ?? 0, i.diff, status(i)])),
+      sheet('Semua Perbandingan', [...HEAD, 'Qty Group A', 'Qty Group B', 'Selisih B-A', 'Status', 'Hasil SO'], [...W, 13, 13, 13, 15, 13], items.map((i, n) => [...id(i), i.qa ?? 0, i.qb ?? 0, i.diff, status(i), hasil(i, n + 2)])),
       sheet('Recount Priority', ['Prioritas', ...HEAD, 'Qty Group A', 'Qty Group B', 'Selisih B-A', 'Hasil Hitung Ulang'], [11, ...W, 13, 13, 13, 20], recount.map(i => [i.prio, ...id(i), i.qa ?? 0, i.qb ?? 0, i.diff, '']))
     ];
     if (hints.length) sheets.push(sheet('Perlu Verifikasi', ['Indikasi', 'Kode 1', 'Nama Produk 1', 'Qty A 1', 'Qty B 1', 'Kode 2', 'Nama Produk 2', 'Qty A 2', 'Qty B 2'], [34, 16, 56, 9, 9, 16, 56, 9, 9],
@@ -666,7 +675,7 @@ if (typeof document !== 'undefined') (() => {
 
   const FILTERS = [['all', 'Semua SKU'], ['match', 'Match'], ['disc', 'Discrepancy'], ['a', 'Hanya Group A'], ['b', 'Hanya Group B'], ['pos', 'Selisih positif'], ['neg', 'Selisih negatif'], ['big', 'Selisih terbesar']];
   const TEST = { all: () => true, big: i => i.abs > 0, match: i => i.status === 'MATCH', disc: i => i.status === 'DISCREPANCY', a: i => i.status === 'ONLY GROUP A', b: i => i.status === 'ONLY GROUP B', pos: i => i.diff > 0, neg: i => i.diff < 0 };
-  const COLS = [['no', 'No', 1], ['odoo', 'Odoo Code'], ['sap', 'SAP Code'], ['name', 'Nama Produk'], ['qa', 'Qty A', 1], ['qb', 'Qty B', 1], ['diff', 'Selisih', 1], ['abs', 'Abs. Variance', 1], ['pct', '% Selisih', 1], ['status', 'Status']];
+  const COLS = [['no', 'No', 1], ['odoo', 'Odoo Code'], ['sap', 'SAP Code'], ['name', 'Nama Produk'], ['qa', 'Qty A', 1], ['qb', 'Qty B', 1], ['diff', 'Selisih', 1], ['hasil', 'Hasil SO', 1], ['abs', 'Abs. Variance', 1], ['pct', '% Selisih', 1], ['status', 'Status']];
 
   function renderFilters() {
     $('filters').innerHTML = FILTERS.map(([k, l]) => `<button class="chip${S.filter === k ? ' active' : ''}" data-f="${k}">${l}</button>`).join('');
@@ -674,6 +683,7 @@ if (typeof document !== 'undefined') (() => {
 
   function cell(item, key) {
     if (key === 'status' || key === 'prio') return `<td><span class="tag ${esc(item[key].split(' ')[0])}">${esc(item[key])}</span></td>`;
+    if (key === 'hasil') return `<td class="num">${item.status === 'MATCH' ? fmt(item.qa) : 'Hitung ulang'}</td>`;
     if (key === 'pct') return `<td class="num">${pct(item.pct)}</td>`;
     if (['no', 'qa', 'qb', 'diff', 'abs'].includes(key)) return `<td class="num">${fmt(item[key])}</td>`;
     return `<td${key === 'name' ? ' class="name"' : ''}>${esc(item[key])}</td>`;
@@ -694,7 +704,8 @@ if (typeof document !== 'undefined') (() => {
     let rows = S.result.items.filter(i => TEST[S.filter](i) && (!q || (i.odoo + '\n' + i.sap + '\n' + i.name).toLowerCase().includes(q)));
     const sort = S.sort || (S.filter === 'big' ? { key: 'abs', dir: -1 } : null);
     if (sort) rows.sort((x, y) => {
-      const a = x[sort.key], b = y[sort.key];
+      const val = i => sort.key === 'hasil' ? (i.status === 'MATCH' ? i.qa : null) : i[sort.key];
+      const a = val(x), b = val(y);
       return sort.dir * (typeof a === 'string' ? a.localeCompare(b) : (a ?? -Infinity) - (b ?? -Infinity) || 0);
     });
     table('detail', 'pager', 'page', COLS, rows, true);
@@ -706,7 +717,7 @@ if (typeof document !== 'undefined') (() => {
       .sort((a, b) => ORDER.indexOf(a.prio) - ORDER.indexOf(b.prio) || b.abs - a.abs);
   }
   function renderRecount() {
-    table('recount', 'pager2', 'page2', [['prio', 'Prioritas'], ...COLS.filter(c => c[0] !== 'no' && c[0] !== 'pct')], recountRows(), false);
+    table('recount', 'pager2', 'page2', [['prio', 'Prioritas'], ...COLS.filter(c => !['no', 'pct', 'hasil'].includes(c[0]))], recountRows(), false);
   }
 
   function chart(id, type, labels, data, colors) {
