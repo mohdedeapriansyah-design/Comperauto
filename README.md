@@ -37,9 +37,10 @@ taruh di folder yang sama, lalu ganti alamat di `index.html` (dan `XLSX_URL` di 
 - Header dicari di 30 baris pertama. `qtyFix` diutamakan di atas kolom quantity lain.
 - Pencocokan: Odoo Code; SAP Code bila Odoo kosong di salah satu sisi; Barcode bila keduanya tidak bisa dipakai.
   Pencocokan yang ambigu tidak dipaksakan. Nama produk tidak dipakai.
-- Selisih = A − B. Persentase selisih = |A − B| / nilai terbesar dari A dan B.
+- Selisih = B − A (mengikuti format laporan Anda). Persentase selisih = |A − B| / nilai terbesar dari A dan B.
 - Agreement/Discrepancy Rate hanya dari SKU yang ada di kedua grup.
 - Total absolute variance dan Recount Priority ikut menghitung SKU yang hanya ada di satu grup (dibandingkan dengan 0).
 - Kode yang disimpan sebagai angka di Excel tanpa format nol sudah kehilangan nol depannya di file sumber.
   Simpan kolom kode sebagai **Text**.
-- Export berisi lebar kolom dan filter, tanpa warna sel (keterbatasan SheetJS versi gratis).
+- Export: Ringkasan, Qty Berbeda, Hanya Group A, Hanya Group B, Semua Perbandingan, Recount Priority,
+  serta Perlu Verifikasi dan Catatan Data bila ada isinya.

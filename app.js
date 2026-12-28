@@ -8,7 +8,7 @@ const Engine = (() => {
     sap: ['sapcode', 'productsapcode', 'kodesap'],
     barcode: ['barcode', 'productbarcode', 'kodebarcode'],
     name: ['productname', 'namaproduk', 'product', 'namabarang', 'itemname'],
-    qty: ['qtyfix', 'soqty', 'qtyso', 'quantity', 'qty'], // urutan = prioritas
+    qty: ['qtyfix', 'soqty', 'qtyso', 'quantityso', 'soquantity', 'quantity', 'qty'], // urutan = prioritas
     group: ['group', 'grup', 'team', 'tim', 'kelompok', 'regu', 'groupso', 'sogroup', 'namagroup', 'namagrup', 'groupname', 'teamname', 'timso']
   };
   const HIDDEN = /[\s\u00A0\u00AD\u180E\u200B-\u200F\u2028-\u202F\u2060-\u2064\uFEFF\u0000-\u001F]/g;
@@ -170,7 +170,7 @@ const Engine = (() => {
       }
       const pick = k => (a && a[k]) || (b && b[k]) || '';
       const qa = a ? a.qty : null, qb = b ? b.qty : null;
-      const diff = round((qa || 0) - (qb || 0)), abs = Math.abs(diff);
+      const diff = round((qb || 0) - (qa || 0)), abs = Math.abs(diff);
       const base = Math.max(Math.abs(qa || 0), Math.abs(qb || 0));
       items.push({ odoo: pick('odoo'), sap: pick('sap'), barcode: pick('barcode'), name: pick('name'), qa, qb, diff, abs,
         pct: base ? round(abs / base * 100) : 0,
@@ -186,8 +186,25 @@ const Engine = (() => {
     const sum = k => round(items.reduce((t, i) => t + (i[k] || 0), 0));
     const totalA = sum('qa'), totalB = sum('qb');
     return { skuA, skuB, compared, match, disc, onlyA: n('ONLY GROUP A'), onlyB: n('ONLY GROUP B'),
-      totalA, totalB, net: round(totalA - totalB), absTotal: sum('abs'),
+      totalA, totalB, net: round(totalB - totalA), absTotal: sum('abs'),
       agreement: compared ? match / compared * 100 : null, discrepancy: compared ? disc / compared * 100 : null };
+  }
+
+  // Indikasi saja, tidak pernah digabung otomatis.
+  function hints(items) {
+    const out = [];
+    const onlyB = new Map(items.filter(i => i.status === 'ONLY GROUP B' && i.barcode).map(i => [i.barcode, i]));
+    for (const i of items) if (i.status === 'ONLY GROUP A' && onlyB.has(i.barcode))
+      out.push({ type: 'Barcode sama, kode produk beda', x: i, y: onlyB.get(i.barcode) });
+    const words = i => new Set(i.name.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean));
+    const similar = (a, b) => { const x = words(a), y = words(b); const n = [...x].filter(w => y.has(w)).length; return n / Math.min(x.size, y.size) >= 0.8; };
+    const diff = items.filter(i => i.status === 'DISCREPANCY' && i.abs >= 5), used = new Set();
+    for (const a of diff) {
+      if (used.has(a)) continue;
+      const b = diff.find(c => !used.has(c) && c !== a && c.diff === -a.diff && similar(a, c));
+      if (b) { used.add(a); used.add(b); out.push({ type: 'Selisih saling menutup (varian tertukar?)', x: a, y: b }); }
+    }
+    return out;
   }
 
   function priority(item, lim) {
@@ -198,7 +215,7 @@ const Engine = (() => {
     return 'LOW';
   }
 
-  return { normCode, parseQty, findHeader, sheetInfo, groupOf, extract, groupStats, compare, priority };
+  return { normCode, parseQty, findHeader, sheetInfo, groupOf, extract, groupStats, compare, hints, priority };
 })();
 
 /* =============== 2. PEMBACA EXCEL (Web Worker bila bisa) =============== */
@@ -221,6 +238,106 @@ function workbookToSheets(XLSX, buffer) {
     return { name, rows: Array.from(rows, r => r ? Array.from(r, v => v ?? '') : []) };
   });
 }
+
+/* =============== 2b. LAPORAN EXCEL (penulis .xlsx sendiri: header berwarna, freeze, filter) =============== */
+const Report = (() => {
+  const NL = String.fromCharCode(10);
+  const x = s => String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const colName = i => { let s = ''; for (i++; i; i = (i - 1) / 26 | 0) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; };
+  const CRC = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+  const crc32 = b => { let c = ~0; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return ~c >>> 0; };
+
+  function zip(files) {
+    const enc = new TextEncoder(), parts = [], central = [];
+    let offset = 0;
+    const header = (size, fields) => {
+      const v = new DataView(new ArrayBuffer(size)); let p = 0;
+      for (const [n, len] of fields) { len === 4 ? v.setUint32(p, n, true) : v.setUint16(p, n, true); p += len; }
+      return new Uint8Array(v.buffer);
+    };
+    for (const [name, text] of files) {
+      const n = enc.encode(name), d = enc.encode(text), c = crc32(d);
+      const common = [[20, 2], [0x800, 2], [0, 2], [0, 2], [33, 2], [c, 4], [d.length, 4], [d.length, 4], [n.length, 2], [0, 2]];
+      parts.push(header(30, [[0x04034b50, 4], ...common]), n, d);
+      central.push(header(46, [[0x02014b50, 4], [20, 2], ...common, [0, 2], [0, 2], [0, 2], [0, 4], [offset, 4]]), n);
+      offset += 30 + n.length + d.length;
+    }
+    const size = central.reduce((t, a) => t + a.length, 0);
+    const end = header(22, [[0x06054b50, 4], [0, 2], [0, 2], [files.length, 2], [files.length, 2], [size, 4], [offset, 4], [0, 2]]);
+    const all = [...parts, ...central, end], out = new Uint8Array(all.reduce((t, a) => t + a.length, 0));
+    let p = 0;
+    for (const a of all) { out.set(a, p); p += a.length; }
+    return out;
+  }
+
+  function sheetXml({ rows, widths }) {
+    const body = rows.map((r, i) => `<row r="${i + 1}">${r.map((v, c) => {
+      const ref = colName(c) + (i + 1), st = i === 0 ? ' s="1"' : '';
+      if (typeof v === 'number' && Number.isFinite(v)) return `<c r="${ref}"${st}><v>${v}</v></c>`;
+      if (v === null || v === undefined || v === '') return '';
+      return `<c r="${ref}"${st} t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
+    }).join('')}</row>`).join('');
+    return `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${body}</sheetData><autoFilter ref="A1:${colName(widths.length - 1)}${rows.length}"/></worksheet>`;
+  }
+
+  function xlsx(sheets) {
+    const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    const P = 'http://schemas.openxmlformats.org/package/2006';
+    const T = 'application/vnd.openxmlformats-officedocument.spreadsheetml';
+    const head = '<?xml version="1.0" encoding="UTF-8"?>';
+    return zip([
+      ['[Content_Types].xml', `${head}<Types xmlns="${P}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${T}.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${T}.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${T}.worksheet+xml"/>`).join('')}</Types>`],
+      ['_rels/.rels', `${head}<Relationships xmlns="${P}/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+      ['xl/workbook.xml', `${head}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${R}"><sheets>${sheets.map((s, i) => `<sheet name="${x(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets><definedNames>${sheets.map((s, i) => `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${x(s.name)}'!$A$1:$${colName(s.widths.length - 1)}$${s.rows.length}</definedName>`).join('')}</definedNames></workbook>`],
+      ['xl/_rels/workbook.xml.rels', `${head}<Relationships xmlns="${P}/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${R}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="${R}/styles" Target="styles.xml"/></Relationships>`],
+      ['xl/styles.xml', `${head}<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf xfId="0"/><xf xfId="0" fontId="1" fillId="2" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`],
+      ...sheets.map((s, i) => [`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s)])
+    ]);
+  }
+
+  const key = i => i.odoo ? 'ODOO:' + i.odoo.replace(/^0+(?=.)/, '') : i.sap ? 'SAP:' + i.sap : 'BARCODE:' + i.barcode;
+  const status = i => i.status === 'MATCH' ? 'Qty sama' : i.status === 'DISCREPANCY' ? 'Qty berbeda' : i.status === 'ONLY GROUP A' ? 'Hanya Group A' : 'Hanya Group B';
+  const trend = i => i.diff > 0 ? 'Group B lebih banyak' : 'Group A lebih banyak';
+  const HEAD = ['Kunci Pencocokan', 'Odoo Code', 'SAP Code', 'Nama Produk'];
+  const W = [18, 12, 12, 60];
+  const id = i => [key(i), i.odoo, i.sap, i.name];
+  const byKey = (a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0;
+
+  // result = keluaran Engine.compare; recount = daftar prioritas; hints = indikasi kode ganda/tertukar.
+  function build({ result, recount, hints, info }) {
+    const items = [...result.items].sort(byKey), s = result.stats;
+    const by = st => items.filter(i => i.status === st);
+    const diff = by('DISCREPANCY').sort((a, b) => b.abs - a.abs);
+    const sheet = (name, header, widths, rows) => ({ name, widths, rows: [header, ...rows] });
+    const rows = info.rows;
+    const sheets = [
+      sheet('Ringkasan', ['Indikator', 'Group A', 'Group B', 'Selisih B-A'], [59, 12, 12, 13], [
+        ['Jumlah baris SO', rows.A, rows.B, rows.B - rows.A],
+        ['Total Quantity SO', s.totalA, s.totalB, s.net],
+        ['Kode produk unik', s.skuA, s.skuB, s.skuB - s.skuA],
+        ['Produk ditemukan di kedua grup', s.compared, s.compared, 0],
+        ['Produk hanya ada di grup terkait', s.onlyA, s.onlyB, s.onlyB - s.onlyA],
+        ['Produk dengan Qty sama (produk yang ada di kedua grup)', s.match, s.match, 0],
+        ['Produk dengan Qty berbeda (produk yang ada di kedua grup)', s.disc, s.disc, 0],
+        ['SKU Agreement Rate (%)', s.agreement === null ? '' : Math.round(s.agreement * 100) / 100],
+        ['Total absolute variance', s.absTotal],
+        ['Sumber Group A', info.sourceA], ['Sumber Group B', info.sourceB],
+        ...info.notes
+      ]),
+      sheet('Qty Berbeda', [...HEAD, 'Qty Group A', 'Qty Group B', 'Selisih B-A', 'Status'], [...W, 13, 13, 13, 22], diff.map(i => [...id(i), i.qa, i.qb, i.diff, trend(i)])),
+      sheet('Hanya Group A', [...HEAD, 'Qty Group A'], [...W, 13], by('ONLY GROUP A').map(i => [...id(i), i.qa])),
+      sheet('Hanya Group B', [...HEAD, 'Qty Group B'], [...W, 13], by('ONLY GROUP B').map(i => [...id(i), i.qb])),
+      sheet('Semua Perbandingan', [...HEAD, 'Qty Group A', 'Qty Group B', 'Selisih B-A', 'Status'], [...W, 13, 13, 13, 15], items.map(i => [...id(i), i.qa ?? 0, i.qb ?? 0, i.diff, status(i)])),
+      sheet('Recount Priority', ['Prioritas', ...HEAD, 'Qty Group A', 'Qty Group B', 'Selisih B-A', 'Hasil Hitung Ulang'], [11, ...W, 13, 13, 13, 20], recount.map(i => [i.prio, ...id(i), i.qa ?? 0, i.qb ?? 0, i.diff, '']))
+    ];
+    if (hints.length) sheets.push(sheet('Perlu Verifikasi', ['Indikasi', 'Kode 1', 'Nama Produk 1', 'Qty A 1', 'Qty B 1', 'Kode 2', 'Nama Produk 2', 'Qty A 2', 'Qty B 2'], [34, 16, 56, 9, 9, 16, 56, 9, 9],
+      hints.map(h => [h.type, key(h.x), h.x.name, h.x.qa ?? 0, h.x.qb ?? 0, key(h.y), h.y.name, h.y.qa ?? 0, h.y.qb ?? 0])));
+    if (result.excluded.length) sheets.push(sheet('Catatan Data', ['Group', 'Alasan', 'Sheet', 'Baris', 'Odoo Code', 'SAP Code', 'Barcode', 'Nama Produk', 'Quantity asli'], [8, 32, 22, 8, 12, 12, 18, 60, 14],
+      result.excluded.map(({ g, reason, r }) => [g, reason, r.sheet, r.line, r.odoo, r.sap, r.barcode, r.name, r.rawQty])));
+    return xlsx(sheets);
+  }
+  return { build, xlsx };
+})();
 
 /* =============== 3. ANTARMUKA =============== */
 if (typeof document !== 'undefined') (() => {
@@ -497,7 +614,7 @@ if (typeof document !== 'undefined') (() => {
       }
       if (d.unknown) dec += `<div class="box msg warn"><label><input type="checkbox" data-k="skipUnknown"${S.choice.skipUnknown ? ' checked' : ''}> ${d.unknown} baris tidak jelas grupnya. Centang untuk melewati baris tersebut dan melanjutkan.</label></div>`;
       const noCode = st.A.noCode.length + st.B.noCode.length;
-      if (noCode) d.notes.push(`${noCode} baris tanpa kode produk tidak ikut dibandingkan (tercatat di sheet CATATAN DATA saat export).`);
+      if (noCode) d.notes.push(`${noCode} baris tanpa kode produk tidak ikut dibandingkan (tercatat di sheet Catatan Data saat export).`);
       if (both('thousands')) d.notes.push(`${both('thousands')} quantity berupa teks seperti "1.000" dibaca sebagai ribuan. Mohon dicek.`);
       const all = d.groups.A.records.concat(d.groups.B.records);
       const lost = all.filter(r => [r.odoo, r.sap, r.barcode].some(c => /^\d+(\.\d+)?E\+\d+$/.test(c))).length;
@@ -535,13 +652,14 @@ if (typeof document !== 'undefined') (() => {
     const s = S.result.stats;
     return [['Total SKU Group A', fmt(s.skuA)], ['Total SKU Group B', fmt(s.skuB)], ['SKU berhasil dibandingkan', fmt(s.compared)],
       ['SKU quantity sama', fmt(s.match)], ['SKU quantity berbeda', fmt(s.disc)], ['Hanya di Group A', fmt(s.onlyA)], ['Hanya di Group B', fmt(s.onlyB)],
-      ['Total quantity A', fmt(s.totalA)], ['Total quantity B', fmt(s.totalB)], ['Selisih bersih (A − B)', fmt(s.net)], ['Total absolute variance', fmt(s.absTotal)],
+      ['Total quantity A', fmt(s.totalA)], ['Total quantity B', fmt(s.totalB)], ['Selisih bersih (B − A)', fmt(s.net)], ['Total absolute variance', fmt(s.absTotal)],
       ['SKU Agreement Rate', pct(s.agreement)], ['Discrepancy Rate', pct(s.discrepancy)]];
   }
 
   function renderResults() {
     const ex = S.result.excluded.length;
-    $('notes').innerHTML = ex ? msg('warn', `${ex} baris tidak ikut dihitung. Rinciannya ada di sheet CATATAN DATA pada hasil export.`) : '';
+    $('notes').innerHTML = (ex ? msg('warn', `${ex} baris tidak ikut dihitung. Rinciannya ada di sheet Catatan Data pada hasil export.`) : '')
+      + Engine.hints(S.result.items).map(h => msg('warn', `${h.type}: ${h.x.odoo || h.x.sap} ${h.x.name} ↔ ${h.y.odoo || h.y.sap} ${h.y.name}`)).join('');
     $('stats').innerHTML = statList().map(([k, v]) => `<div class="stat"><span>${k}</span><b>${v}</b></div>`).join('');
     renderFilters(); renderDetail(); renderRecount(); renderCharts();
   }
@@ -610,44 +728,23 @@ if (typeof document !== 'undefined') (() => {
   }
 
   /* ---------- Export ---------- */
-  function sheet(header, rows, widths) {
-    const ws = window.XLSX.utils.aoa_to_sheet([header, ...rows]);
-    ws['!cols'] = widths.map(wch => ({ wch }));
-    ws['!autofilter'] = { ref: window.XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length, c: header.length - 1 } }) };
-    return ws;
-  }
-  const HEAD = ['Nomor', 'Odoo Code', 'SAP Code', 'Nama Produk', 'Quantity Group A', 'Quantity Group B', 'Selisih', 'Absolute Variance', 'Persentase Selisih (%)', 'Status'];
-  const WIDTH = [8, 18, 18, 44, 17, 17, 10, 18, 22, 16];
-  const toRow = (i, n) => [n + 1, i.odoo, i.sap, i.name, i.qa ?? '', i.qb ?? '', i.diff, i.abs, Math.round(i.pct * 100) / 100, i.status];
-
   async function exportExcel() {
     if (!S.result) return;
     await busy('Menyusun Excel…');
     try {
-      const X = window.XLSX, wb = X.utils.book_new(), items = S.result.items;
-      const add = (name, ws) => X.utils.book_append_sheet(wb, ws, name);
-      const list = (name, test) => add(name, sheet(HEAD, items.filter(test).map(toRow), WIDTH));
-      const s = S.result.stats;
-      add('SUMMARY', sheet(['Keterangan', 'Nilai'], [
-        ['Tanggal analisa', new Date().toLocaleString('id-ID')],
-        ['Sumber Group A', S.groups.A.source], ['Sumber Group B', S.groups.B.source],
-        ['Total SKU Group A', s.skuA], ['Total SKU Group B', s.skuB], ['SKU berhasil dibandingkan', s.compared],
-        ['SKU quantity sama', s.match], ['SKU quantity berbeda', s.disc], ['SKU hanya Group A', s.onlyA], ['SKU hanya Group B', s.onlyB],
-        ['Total quantity Group A', s.totalA], ['Total quantity Group B', s.totalB], ['Selisih quantity bersih', s.net], ['Total absolute variance', s.absTotal],
-        ['SKU Agreement Rate', pct(s.agreement)], ['Discrepancy Rate', pct(s.discrepancy)],
-        ['Perlakuan duplikat', S.needs.dup ? (S.choice.dup === 'sum' ? 'Dijumlahkan' : 'Dikeluarkan') : 'Tidak ada duplikat'],
-        ['Perlakuan qty kosong/tidak valid', S.needs.badQty ? (S.choice.badQty === 'zero' ? 'Dihitung 0' : 'Dilewati') : 'Tidak ada'],
-        ['Batas prioritas LOW / MEDIUM / HIGH', `${limits.low} / ${limits.med} / ${limits.high}`],
-        ['Baris tidak ikut dihitung', S.result.excluded.length]
-      ], [36, 60]));
-      list('ALL COMPARISON', i => i.status === 'MATCH' || i.status === 'DISCREPANCY');
-      list('DISCREPANCY', i => i.status === 'DISCREPANCY');
-      list('MATCH', i => i.status === 'MATCH');
-      list('ONLY ONE GROUP', i => i.status.startsWith('ONLY'));
-      add('RECOUNT PRIORITY', sheet(['Prioritas', ...HEAD, 'Hasil Hitung Ulang'], recountRows().map((r, n) => [r.prio, ...toRow(r, n), '']), [12, ...WIDTH, 20]));
-      if (S.result.excluded.length) add('CATATAN DATA', sheet(['Group', 'Alasan', 'Sheet', 'Baris', 'Odoo Code', 'SAP Code', 'Barcode', 'Nama Produk', 'Quantity asli'],
-        S.result.excluded.map(({ g, reason, r }) => [g, reason, r.sheet, r.line, r.odoo, r.sap, r.barcode, r.name, r.rawQty]), [8, 32, 18, 8, 18, 18, 18, 44, 14]));
-      X.writeFile(wb, `Hasil_Double_SO_${new Date().toLocaleDateString('sv-SE')}.xlsx`, { compression: true });
+      const bytes = Report.build({
+        result: S.result, recount: recountRows(), hints: Engine.hints(S.result.items),
+        info: { sourceA: S.groups.A.source, sourceB: S.groups.B.source, rows: { A: S.groups.A.records.length, B: S.groups.B.records.length },
+          notes: [['Batas prioritas LOW / MEDIUM / HIGH', `${limits.low} / ${limits.med} / ${limits.high}`],
+            ['Perlakuan SKU duplikat', S.needs.dup ? (S.choice.dup === 'sum' ? 'Dijumlahkan' : 'Dikeluarkan') : 'Tidak ada duplikat'],
+            ['Perlakuan qty kosong/tidak valid', S.needs.badQty ? (S.choice.badQty === 'zero' ? 'Dihitung 0' : 'Dilewati') : 'Tidak ada'],
+            ['Baris tidak ikut dihitung', S.result.excluded.length]] }
+      });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      a.download = `Perbandingan_Quantity_SO_Group_A_vs_B_${new Date().toLocaleDateString('sv-SE')}.xlsx`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     } catch (e) {
       alert('Export gagal: ' + e.message);
     } finally { idle(); }
@@ -723,4 +820,4 @@ if (typeof document !== 'undefined') (() => {
   render();
 })();
 
-if (typeof module !== 'undefined') module.exports = { Engine, workbookToSheets };
+if (typeof module !== 'undefined') module.exports = { Engine, Report, workbookToSheets };
